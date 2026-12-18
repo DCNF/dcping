@@ -86,7 +86,7 @@ In NMDC, the pinger advertises itself in `$MyINFO` as `dcping <version>`. ADC pi
 
 Precedence with multiple addresses: `1 > 2 > 0`.
 
-This is compatible with Hublist's `hublist.py`: it reads XML on exit codes `0` and `2` and classifies `Status=Error` + `ErrCode=226` as a hub to remove. Older Hublist versions that treat any non-zero exit code as `Offline` continue to work (a `2` is treated as offline, exactly as before this change).
+This is compatible with Hublist's dcping adapter: it parses the XML line whenever dcping wrote one (independently of the exit code) and drops hubs answering `Status=Error` + `ErrCode=226`. Older Hublist versions that treat any non-zero exit code as `Offline` keep working: a `2` is treated as offline, exactly as before this change, while offline/transport failures still exit `1`.
 
 ## Known limitations
 
