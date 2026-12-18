@@ -114,5 +114,5 @@ jobs:
           if [[ "$TAG" == *-rc* ]]; then
             args+=(--prerelease --latest=false)
           fi
-          gh release create "$TAG" dist/dcping_* dist/checksums.txt "${args[@]}"
+          gh release create "$TAG" --repo "$REPO" dist/dcping_* dist/checksums.txt "${args[@]}"
           gh release view "$TAG" --repo "$REPO"
