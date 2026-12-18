@@ -1,101 +1,111 @@
-# GoHub
+# dcping
 
-[![Github Release](https://img.shields.io/github/release/direct-connect/go-dcpp.svg)](https://github.com/direct-connect/go-dcpp/releases)
+A command line Direct Connect hub pinger for the NMDC and ADC protocols, published as static binaries for Linux, Windows and macOS.
 
-Direct Connect hub implementation for ADC and NMDC protocols (and beyond).
+`dcping` was extracted from the pinger subsystem of [`direct-connect/go-dcpp`](https://github.com/direct-connect/go-dcpp) so it can be maintained, modernized and released independently. See [`NOTICE`](NOTICE) and [`docs/adr/0001-extraction.md`](docs/adr/0001-extraction.md).
 
-Requires Go 1.12+.
+## Features
 
-**Features:**
+- `probe`: detect the protocol of a hub (`dchub://`, `adc://`, `adcs://`, `nmdcs://`).
+- `ping`: fetch hub stats (name, description, encoding, software, users, share, key prints, failover) as JSON, XML or `xml-line`.
+- `addrs`: list hub addresses from a `.xml.bz2` hub list.
+- `version`: print version, commit, build date and Go runtime.
+- Hublist-compatible `--out=xml-line` output (see [Exit codes](#exit-codes)).
+- Statically linked cross-platform binaries (`CGO_ENABLED=0`): linux/windows/darwin × amd64/arm64.
 
-- Fully multi-threaded.
-- Support NMDC, ADC and IRC users on the same hub.
-- Uses a single port for all protocols (protocol auto-detection).
-- Search and chat between NMDC and ADC.
-- Supports TLS for ADC (`adcs://`) and NMDC (`nmdcs://`).
-- Automatic TLS certificate generation.
-- HTTP(S) pinger support.
-- User registration, profiles and operators.
-- User commands.
-- Chat rooms.
-- Go plugins.
-- LUA scripts.
-- PtokaX LUA scripts support.
-- Flood filters.
+## Installation
 
-**TODO:**
+### Prebuilt binaries (recommended)
 
-- Spam filters.
-- Get certificates from LetsEncrypt.
-
-### Building on Linux
-
-Download and install Go 1.12+ from [this page](https://golang.org/dl/),
-or install it with Snap:
+Download the archive for your platform from the [latest release](https://github.com/DCNF/dcping/releases/latest), then verify it:
 
 ```bash
-# install the Snap package manager:
-sudo apt install snapd
-# install the latest stable Go version:
-sudo snap install --classic go
+# Linux/macOS example
+sha256sum -c checksums.txt
+tar -xzf dcping_<version>_<os>_<arch>.tar.gz
+./dcping version
+
+# Optional: verify build provenance
+gh attestation verify dcping_<version>_<os>_<arch>.tar.gz --repo DCNF/dcping
 ```
 
-And build the hub binary:
+### `go install`
 
 ```bash
-go build ./cmd/go-hub
+go install github.com/DCNF/dcping/cmd/dcping@latest
 ```
 
-### Building on Windows
+Requires Go 1.26 or newer.
 
-Download and install Go 1.12+ from [this page](https://golang.org/dl/).
-You may also need to install [Git](https://git-scm.com/download/win).
-
-To build the hub binary, run:
+### From source
 
 ```bash
-go build .\cmd\go-hub
+git clone https://github.com/DCNF/dcping.git
+cd dcping
+go build ./cmd/dcping
 ```
 
-### Running the hub
+## Usage
 
-First, run the hub configuration:
+```bash
+# Detect the protocol and canonical address
+$ dcping probe example.org
+dchub://example.org:411
 
-```
-./go-hub init
-```
+# Ping a hub (JSON by default)
+$ dcping ping adcs://example.org:411
+{"name":"Example Hub","desc":"Hub description","addr":["adcs://example.org:411"],"encoding":"utf-8","soft":{"name":"test-hub","vers":"1.0","ext":["BASE","TIGR","PING"]},"users":123,"files":2356,"share":115350897664}
 
-This will create a file called `hub.yml` with the default configuration.
+# Hublist-style XML line
+$ dcping ping --out=xml-line adcs://example.org:411
+<Hub Name="Example Hub" Address="adcs://example.org:411" Encoding="UTF-8" Users="123" Shared="115350897664" Software="test-hub" Status="Online"></Hub>
 
-To create a user with admin permissions:
-```
-./go-hub user add "Bob" "MyPass" root 
-```
-
-To run the hub:
-
-```
-./go-hub serve
+# Ping multiple addresses in parallel
+$ dcping ping --out=xml-line -n 8 --timeout=10s adc://a.example:411 adc://b.example:411
 ```
 
-Check help for additional commands and flags:
+Run `dcping <command> --help` for the full flag list. The flags and output schemas are kept compatible with the original `dcping` from go-dcpp.
 
+### Timeouts
+
+`--timeout` (`-t`) is applied per address to the whole ping operation (dial, optional TLS handshake, protocol exchange and reads) through a context deadline. Defaults: `5s` for `ping`, `3s` for `probe`. `--encoding` (`-e`) sets the NMDC fallback encoding (for example `cp1251`); encoding is otherwise negotiated from the hub `HubINFO`.
+
+### Client identity
+
+In NMDC, the pinger advertises itself in `$MyINFO` as `dcping <version>`. ADC pings announce the standard base features and no personal data.
+
+## Exit codes
+
+`dcping ping` uses three exit codes (see [`cmd/dcping/main.go`](cmd/dcping/main.go) and [`cmd/dcping/status.go`](cmd/dcping/status.go)):
+
+| Code | Meaning |
+| ---- | ------- |
+| `0` | Every requested address answered `Status=Online`. |
+| `2` | At least one address returned a protocol-level error from the hub (`Status=Error` with a non-zero `ErrCode`, e.g. `226` registered users only, `230` banned), and no address failed at the transport/protocol level. |
+| `1` | At least one address is `Offline` (DNS, TCP, TLS handshake, timeout, EOF before an application answer) or failed with a protocol error without an `ErrCode`; also invalid usage and output write errors. |
+
+Precedence with multiple addresses: `1 > 2 > 0`.
+
+This is compatible with Hublist's `hublist.py`: it reads XML on exit codes `0` and `2` and classifies `Status=Error` + `ErrCode=226` as a hub to remove. Older Hublist versions that treat any non-zero exit code as `Offline` continue to work (a `2` is treated as offline, exactly as before this change).
+
+## Known limitations
+
+- Localized NMDC ban messages (for example Russian range-ban notices, upstream issue #118) are not always recognized as bans; they surface as a generic connection error.
+- An `nmdcs://` or `adcs://` address whose hub does not actually speak TLS is reported as a protocol error, not `Offline` (upstream issue #121).
+- Certificate expiry is not checked (`InsecureSkipVerify` is used), see upstream issue #104.
+- `XML` output does not expose a dedicated `Redirect` field; redirects are represented through `Address`/`Failover` (upstream issue #93).
+
+## Development
+
+```bash
+go test ./...          # offline unit + end-to-end tests (fake hubs on loopback)
+go test -race ./...
+go test -tags integration ./...   # network tests against public hubs
+go vet ./...
 ```
-./go-hub -h
-```
 
-### Profiling
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the upstream sync procedure and release process.
 
-To enable performance profiling:
+## License
 
-```
-./go-hub serve --pprof
-```
-
-A profiling endpoint will be available at http://localhost:6060/debug/pprof.
-
-See [pprof](https://golang.org/pkg/net/http/pprof/) documentation for more details.
-
-### License
-
-BSD 3-Clause License
+BSD 3-Clause. See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE). Original code Copyright (c) 2019, Direct Connect.

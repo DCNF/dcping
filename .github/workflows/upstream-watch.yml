@@ -1,0 +1,72 @@
+name: Upstream pinger sync watch
+
+on:
+  schedule:
+    - cron: '23 6 3 * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check upstream pinger paths
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          UPSTREAM_URL: https://github.com/direct-connect/go-dcpp.git
+          STATE_TITLE: Upstream pinger sync
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+
+          git clone --bare --filter=blob:none --quiet "$UPSTREAM_URL" "$tmp/upstream.git"
+
+          existing="$(gh issue list --repo "$REPO" --state open --limit 100 --json number,title \
+            | jq -c --arg t "$STATE_TITLE" '[.[] | select(.title == $t)][0] // empty')"
+
+          number=""
+          last_sha=""
+          if [ -n "$existing" ]; then
+            number="$(printf '%s' "$existing" | jq -r '.number')"
+            body="$(gh issue view "$number" --repo "$REPO" --json body --jq '.body')"
+            last_sha="$(printf '%s\n' "$body" | sed -n 's/.*last-sha: \([0-9a-f]\{7,40\}\).*/\1/p' | head -n1)"
+          fi
+
+          if [ -n "$last_sha" ]; then
+            range="${last_sha}..HEAD"
+          else
+            range="HEAD"
+          fi
+
+          git --git-dir="$tmp/upstream.git" log --format='%H%x09%cI%x09%s' -n 100 "$range" -- \
+            ping.go probe.go adc nmdc hublist version cmd/dcping > "$tmp/log.tsv" || true
+
+          if [ ! -s "$tmp/log.tsv" ]; then
+            echo "No new upstream changes touching dcping paths."
+            exit 0
+          fi
+
+          latest="$(head -n1 "$tmp/log.tsv" | cut -f1)"
+          {
+            echo "<!-- last-sha: ${latest} -->"
+            echo
+            echo "Upstream commits touching dcping paths since the previous check:"
+            echo
+            while IFS=$'\t' read -r sha date subject; do
+              echo "- \`${sha:0:12}\` (${date}) ${subject}"
+            done < "$tmp/log.tsv"
+            echo
+            echo "Porting procedure: see CONTRIBUTING.md (Upstream sync)."
+          } > "$tmp/body.md"
+
+          if [ -n "$number" ]; then
+            gh issue edit "$number" --repo "$REPO" --body-file "$tmp/body.md"
+            echo "Updated issue #$number"
+          else
+            gh issue create --repo "$REPO" --title "$STATE_TITLE" --body-file "$tmp/body.md"
+          fi

@@ -2,6 +2,8 @@
 
 A command line DC pinger.
 
+The main documentation (installation, exit codes, timeouts) is in the [repository README](../README.md).
+
 ## Build
 
 On Linux:
@@ -18,7 +20,7 @@ go build .\cmd\dcping
 
 ### Protocol probe
 
-This command detects the protocol of a DC hub and prints a canonical address.
+Detects the protocol of a DC hub and prints a canonical address.
 
 ```
 $ dcping probe example.org
@@ -30,7 +32,7 @@ adcs://example2.org:8000
 
 ### Ping the hub
 
-This command "pings" the hub and returns its information.
+Pings the hub and returns its information.
 
 ```
 $ dcping ping example.org
@@ -41,5 +43,11 @@ It also supports XML output:
 
 ```
 $ dcping ping --out=xml example.org
-<Hub Name="Example Hub" Description="Hub description" Address="adcs://example.org:411" Encoding="UTF-8" Users="123" Shared="115350897664" Software="test-hub" Status="Online"></Hub>
+<Hub Name="Example Hub" Address="adcs://example.org:411" Encoding="UTF-8" Users="123" Shared="115350897664" Software="test-hub" Status="Online"></Hub>
 ```
+
+### Exit codes
+
+- `0`: every address answered `Status=Online`.
+- `2`: a hub answered with an application error (`Status=Error` with `ErrCode`, e.g. `226`).
+- `1`: at least one address is `Offline` or failed without a hub error code (or invalid usage/output error).

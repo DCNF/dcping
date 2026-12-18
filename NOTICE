@@ -1,0 +1,16 @@
+dcping
+Copyright (c) 2026 DCNF contributors
+
+This project is an extraction of the pinger subsystem of go-dcpp:
+
+  Upstream repository: https://github.com/direct-connect/go-dcpp
+  Base commit:         783d2b905e1aaa2f249f0960fb0cd15e2c496077
+  Extraction source:   branch modernize-go-1.25 of https://github.com/Kcchouette/go-dcpp
+                       (commit c0de957701ea701d890c7d92c776619fffc1e058)
+
+Original code Copyright (c) 2019, Direct Connect, licensed under the
+BSD 3-Clause License. See LICENSE for the full license text and disclaimer.
+
+This project is not endorsed by or affiliated with the direct-connect
+organization. Portions of the original code were modified, modernized and
+extracted for standalone use by DCNF contributors.
