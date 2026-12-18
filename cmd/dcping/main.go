@@ -7,39 +7,33 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"os"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/text/encoding/htmlindex"
 
-	adcp "github.com/direct-connect/go-dc/adc"
-	dc "github.com/direct-connect/go-dcpp"
-	"github.com/direct-connect/go-dcpp/adc"
-	"github.com/direct-connect/go-dcpp/hublist"
-	"github.com/direct-connect/go-dcpp/nmdc"
-	"github.com/direct-connect/go-dcpp/version"
+	dc "github.com/DCNF/dcping"
+	"github.com/DCNF/dcping/adc"
+	"github.com/DCNF/dcping/hublist"
+	"github.com/DCNF/dcping/nmdc"
+	"github.com/DCNF/dcping/version"
 )
 
-const Version = version.Vers
+var exitCode int
 
 func main() {
 	if err := Root.Execute(); err != nil {
 		os.Exit(1)
 	}
+	os.Exit(exitCode)
 }
 
 var Root = &cobra.Command{
 	Use: "dcping <command>",
-}
-
-type timeoutErr interface {
-	Timeout() bool
 }
 
 func init() {
@@ -47,8 +41,14 @@ func init() {
 		Use: "version",
 		Run: func(cmd *cobra.Command, args []string) {
 			fmt.Printf("Version:\t%s\nGo runtime:\t%s\n",
-				Version, runtime.Version(),
+				version.Version, runtime.Version(),
 			)
+			if version.Commit != "" {
+				fmt.Printf("Commit:\t%s\n", version.Commit)
+			}
+			if version.Date != "" {
+				fmt.Printf("Build date:\t%s\n", version.Date)
+			}
 		},
 	}
 	Root.AddCommand(versionCmd)
@@ -140,6 +140,7 @@ func init() {
 		if len(args) == 0 {
 			return errors.New("expected at least one address")
 		}
+		exitCode = 0
 		if name := *pingFallbackEnc; name != "" {
 			enc, err := htmlindex.Get(name)
 			if err != nil {
@@ -197,7 +198,9 @@ func init() {
 			Hubs:       *pingHubs,
 		}
 
-		pingOne := func(addr string) error {
+		summary := &pingSummary{}
+
+		pingOne := func(addr string) {
 			ctx, cancel := context.WithTimeout(rctx, *pingTimeout)
 			defer cancel()
 
@@ -205,77 +208,39 @@ func init() {
 			if info != nil && !*pingUsers {
 				info.UserList = nil
 			}
-			isOffline := false
-			if te, ok := err.(timeoutErr); ok && te.Timeout() {
-				isOffline = true
-			} else if e, ok := err.(*net.OpError); ok && e.Op == "dial" {
-				switch e := e.Err.(type) {
-				case *net.DNSError:
-					isOffline = true
-				case *os.SyscallError:
-					if e, ok := e.Err.(syscall.Errno); ok {
-						// TODO: windows
-						switch e {
-						case 0x6f: // connection refused
-							isOffline = true
-						case 0x71: // no route to host
-							isOffline = true
-						}
-					}
-				}
-			} else if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
-				isOffline = true
-			}
-			var errCode int
-			if e, ok := err.(adcp.Error); ok {
-				errCode = int(e.Sev)*100 + e.Code
+			res := classifyPingErr(err)
+			if err != nil && res.class != classOffline {
+				log.Println(err)
 			}
 			switch *pingOut {
 			case "json", "":
-				status := ""
-				if err != nil {
-					status = "error"
-					if isOffline {
-						status = "offline"
-					} else {
-						log.Println(err)
-					}
-				}
 				if info == nil {
-					_ = enc(struct {
+					if werr := enc(struct {
 						Addr    []string `json:"addr"`
 						Status  string   `json:"status,omitempty"`
 						ErrCode int      `json:"errcode,omitempty"`
 					}{
 						Addr:    []string{addr},
-						Status:  status,
-						ErrCode: errCode,
-					})
-					return err
+						Status:  res.jsonStatus(),
+						ErrCode: res.errCode,
+					}); werr != nil {
+						summary.recordWrite(werr)
+					}
+					break
 				}
-				if err := enc(struct {
+				if werr := enc(struct {
 					dc.HubInfo
 					Status  string `json:"status,omitempty"`
 					ErrCode int    `json:"errcode,omitempty"`
 				}{
 					HubInfo: *info,
-					Status:  status,
-					ErrCode: errCode,
-				}); err != nil {
-					panic(err)
+					Status:  res.jsonStatus(),
+					ErrCode: res.errCode,
+				}); werr != nil {
+					summary.recordWrite(werr)
 				}
-				return err
 			case "xml", "xml-line":
 				var out hublist.Hub
-				status := "Online"
-				if err != nil {
-					status = "Error"
-					if isOffline {
-						status = "Offline"
-					} else {
-						log.Println(err)
-					}
-				}
 				if info != nil {
 					out = hublist.Hub{
 						Name:        info.Name,
@@ -287,7 +252,6 @@ func init() {
 						Website:     info.Website,
 						Users:       info.Users,
 						Shared:      hublist.Size(info.Share),
-						ErrCode:     errCode,
 						KeyPrints:   info.KeyPrints,
 					}
 					// output encoding in the legacy format
@@ -299,7 +263,7 @@ func init() {
 						out.Software = info.Server.Name
 					}
 					for _, addr2 := range info.Addr[1:] {
-						if !strings.HasPrefix(addr, addr2) && !strings.HasPrefix(addr2, addr) {
+						if !strings.HasPrefix(out.Address, addr2) && !strings.HasPrefix(addr2, out.Address) {
 							out.Failover = addr2
 							break
 						}
@@ -308,28 +272,21 @@ func init() {
 				if out.Address == "" {
 					out.Address = addr
 				}
-				out.Status = status
-				if err := enc(out); err != nil {
-					panic(err)
+				out.Status = res.xmlStatus()
+				out.ErrCode = res.errCode
+				if werr := enc(out); werr != nil {
+					summary.recordWrite(werr)
 				}
-				return err
-			default:
-				panic(fmt.Errorf("unsupported format: %q", *pingOut))
 			}
+			summary.record(res, err)
 		}
 
 		var wg sync.WaitGroup
 		jobs := make(chan string, *pingNum)
-		errc := make(chan error, 1)
 		for range *pingNum {
 			wg.Go(func() {
 				for addr := range jobs {
-					if err := pingOne(addr); err != nil {
-						select {
-						case errc <- err:
-						default:
-						}
-					}
+					pingOne(addr)
 				}
 			})
 		}
@@ -341,14 +298,59 @@ func init() {
 		wg.Wait()
 		if flush != nil {
 			if err := flush(); err != nil {
-				return err
+				summary.recordWrite(err)
 			}
 		}
-		select {
-		case err := <-errc:
+		if err := summary.failure(); err != nil {
 			return err
-		default:
 		}
+		exitCode = summary.exitCode()
 		return nil
 	}
+}
+
+type pingSummary struct {
+	mu       sync.Mutex
+	hubErr   bool
+	hardErr  error
+	writeErr error
+}
+
+func (s *pingSummary) record(res pingResult, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch res.class {
+	case classHubError:
+		s.hubErr = true
+	case classOffline, classError:
+		if s.hardErr == nil {
+			s.hardErr = err
+		}
+	}
+}
+
+func (s *pingSummary) recordWrite(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.writeErr == nil {
+		s.writeErr = err
+	}
+}
+
+func (s *pingSummary) exitCode() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return exitCodeFor(s.hubErr, s.hardErr != nil || s.writeErr != nil)
+}
+
+func (s *pingSummary) failure() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hardErr != nil {
+		return s.hardErr
+	}
+	return s.writeErr
 }

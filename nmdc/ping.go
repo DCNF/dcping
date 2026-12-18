@@ -13,9 +13,9 @@ import (
 	"golang.org/x/text/encoding"
 	"golang.org/x/text/encoding/htmlindex"
 
+	"github.com/DCNF/dcping/version"
 	"github.com/direct-connect/go-dc/nmdc"
 	"github.com/direct-connect/go-dc/types"
-	"github.com/direct-connect/go-dcpp/version"
 )
 
 var (
@@ -106,6 +106,11 @@ func Ping(ctx context.Context, addr string, conf PingConfig) (_ *HubInfo, gerr e
 		return nil, err
 	}
 	defer c.Close()
+
+	c.OnUnmarshalError(func(line []byte, err error) (bool, error) {
+		// ignore malformed lines (e.g. non-standard $MyINFO) instead of aborting the ping
+		return false, nil
+	})
 
 	c.r.OnRawMessage(func(cmd, args []byte) (bool, error) {
 		if bytes.Equal(cmd, []byte("HubINFO")) {
@@ -350,7 +355,7 @@ func Ping(ctx context.Context, addr string, conf PingConfig) (_ *HubInfo, gerr e
 				Name: conf.Name,
 				Client: types.Software{
 					Name:    version.Name,
-					Version: version.Vers,
+					Version: version.Version,
 				},
 				Mode:           nmdc.UserModeActive,
 				HubsNormal:     conf.Hubs,

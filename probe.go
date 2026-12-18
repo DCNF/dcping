@@ -38,9 +38,10 @@ const (
 func dialContext(ctx context.Context, addr string) (net.Conn, error) {
 	timeout := probeTimeout
 	if deadline, ok := ctx.Deadline(); ok {
-		timeout = deadline.Sub(time.Now())
+		timeout = time.Until(deadline)
 	}
-	return net.DialTimeout("tcp", addr, timeout)
+	d := net.Dialer{Timeout: timeout}
+	return d.DialContext(ctx, "tcp", addr)
 }
 
 // Probe tries to detect the protocol on a specified host or host:port.
@@ -134,8 +135,8 @@ func Probe(rctx context.Context, addr string) (*url.URL, error) {
 			// return any if it's a timeout
 			return u, err
 		}
-		// return both
-		return u, fmt.Errorf("probe failed: %v; %v", err1, err)
+		// return both, keeping both errors inspectable via errors.Is/As
+		return u, errors.Join(err1, err)
 	}
 }
 
@@ -235,8 +236,8 @@ func probePlain(ctx context.Context, addr string) (string, error) {
 		}
 		return "", ErrUnsupportedProtocol
 	}
-	te, ok := err.(timeoutErr)
-	if !ok || !te.Timeout() {
+	var te timeoutErr
+	if !errors.As(err, &te) || !te.Timeout() {
 		return "", err
 	}
 	// timeout, server expects that we speak first

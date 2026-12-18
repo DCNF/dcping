@@ -8,20 +8,22 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DCNF/dcping/adc"
+	"github.com/DCNF/dcping/nmdc"
 	dc "github.com/direct-connect/go-dc"
 	adcp "github.com/direct-connect/go-dc/adc"
 	nmdcp "github.com/direct-connect/go-dc/nmdc"
-	"github.com/direct-connect/go-dcpp/adc"
-	"github.com/direct-connect/go-dcpp/nmdc"
 )
 
 type PingConfig = adc.PingConfig
 
 // Ping fetches the information about the specified hub.
 func Ping(ctx context.Context, addr string, conf *PingConfig) (*HubInfo, error) {
-	if conf == nil {
-		conf = &PingConfig{}
+	var cfg PingConfig
+	if conf != nil {
+		cfg = *conf
 	}
+	conf = &cfg
 	if conf.Name == "" {
 		num := int64(time.Now().Nanosecond())
 		conf.Name = "pinger_" + strconv.FormatInt(num, 16)

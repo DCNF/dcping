@@ -1,3 +1,5 @@
+// Code generated from go-dcpp hublist definitions. DO NOT EDIT.
+
 package hublist
 
 type Hub struct {

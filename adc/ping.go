@@ -92,27 +92,34 @@ func Ping(ctx context.Context, addr string, conf PingConfig) (*PingHubInfo, erro
 			return nil, err
 		}
 	}
-	sup, ok := msg.(adc.Supported)
-	if !ok {
-		return nil, fmt.Errorf("expected SUP command, got: %#v", msg)
-	}
-	var ext []adc.Feature
-	for features, ok := range sup.Features {
-		if !ok {
-			continue
+	var (
+		ext []adc.Feature
+		sid adc.SIDAssign
+	)
+	switch m := msg.(type) {
+	case adc.Supported:
+		for features, ok := range m.Features {
+			if !ok {
+				continue
+			}
+			ext = append(ext, features)
+			hub.Ext = append(hub.Ext, features.String())
 		}
-		ext = append(ext, features)
-		hub.Ext = append(hub.Ext, features.String())
-	}
-
-	// next, we expect a SID that will assign a Session ID
-	msg, err = c.ReadInfoMsg(deadline)
-	if err != nil {
-		return nil, err
-	}
-	sid, ok := msg.(adc.SIDAssign)
-	if !ok {
-		return nil, fmt.Errorf("expected SID command, got: %#v", msg)
+		// next, we expect a SID that will assign a Session ID
+		msg, err = c.ReadInfoMsg(deadline)
+		if err != nil {
+			return nil, err
+		}
+		sidm, ok := msg.(adc.SIDAssign)
+		if !ok {
+			return nil, fmt.Errorf("expected SID command, got: %#v", msg)
+		}
+		sid = sidm
+	case adc.SIDAssign:
+		// some hubs skip the SUP command and assign a SID immediately
+		sid = m
+	default:
+		return nil, fmt.Errorf("expected SUP command, got: %#v", msg)
 	}
 
 	pid, err := types.NewPID()
